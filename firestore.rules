@@ -223,5 +223,18 @@ service cloud.firestore {
       allow read: if isSupervisor();
       allow write: if isSuperAdmin();
     }
+
+    // ─── Reviews ──────────────────────────────────────────────────
+    match /reviews/{reviewId} {
+      allow read: if isSignedIn();
+      allow create: if isSupervisor();
+      allow update, delete: if isSupervisor();
+    }
+
+    // ─── Supervisor Permissions ───────────────────────────────────
+    match /supervisor_permissions/{supervisorId} {
+      allow read: if isSignedIn() && (request.auth.uid == supervisorId || isSuperAdmin());
+      allow write: if isSuperAdmin();
+    }
   }
 }
