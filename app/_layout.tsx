@@ -1,3 +1,13 @@
+/**
+ * RootLayout — Expo App Entry Router
+ * 
+ * Sets up the main navigation hierarchy and root providers:
+ * 1. DriverLocationTracker: Renders a global location manager that initiates GPS tracking 
+ *    in the background whenever a driver is actively logged into a trip session.
+ * 2. Stack Navigation: Defines React Native file-based navigation (auth screens, 
+ *    driver portal, supervisor portal) using Expo Router, with fade animations.
+ */
+
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { DriverLocationTracker } from '../src/components/DriverLocationTracker';

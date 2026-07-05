@@ -1,3 +1,13 @@
+/**
+ * Firebase SDK Initialization (Mobile App)
+ * 
+ * Configures the mobile Firebase Client SDK connections:
+ * 1. Configures auth, db (Firestore), and storage (Cloud Storage).
+ * 2. Employs getReactNativePersistence combined with AsyncStorage to ensure that driver/supervisor 
+ *    sessions remain active even if the application is closed or restarted.
+ * 3. Gracefully guards initialization to support Expo hot reloading.
+ */
+
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth, initializeAuth } from 'firebase/auth';
 //@ts-ignore — getReactNativePersistence may be in different locations depending on Firebase version

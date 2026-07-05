@@ -1,7 +1,20 @@
 rules_version = '2';
 
+/**
+ * Cloud Firestore Security Rules
+ * 
+ * Enforces server-side security, validation, and access control:
+ * 1. Checks authentication status using request.auth.
+ * 2. Queries the user's role profile to verify privileges (superadmin, supervisor, driver).
+ * 3. Enforces least-privilege policies:
+ *    - Drivers can only read/write their assigned tasks and write to their own location doc.
+ *    - Users can only read/update their own profiles (cannot self-approve or elevate roles).
+ *    - Supervisors and Superadmins are granted wider query capabilities across collections.
+ */
+
 service cloud.firestore {
   match /databases/{database}/documents {
+
 
     // ─── Helper functions ─────────────────────────────────────────
     function isSignedIn() {
