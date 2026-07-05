@@ -1,3 +1,13 @@
+/**
+ * LocationService — Background GPS Tracker & Logger
+ * 
+ * Interacts with expo-location to track active driver locations:
+ * 1. Permission checks: Requests foreground location authorization.
+ * 2. watchPositionAsync: Starts a high-accuracy, distance-interval based GPS watcher.
+ * 3. Firestore Updates: Periodically streams coordinate packets, heading, speed, and online status to the `drivers` collection.
+ * 4. Trip Breadcrumbs: Appends location coordinates to the driver's active trip document to draw historical route lines on the live map.
+ */
+
 import * as Location from 'expo-location';
 import { doc, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from './firebase';

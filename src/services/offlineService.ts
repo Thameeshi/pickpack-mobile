@@ -1,18 +1,24 @@
 /**
- * OfflineService — Core offline engine for the PickPack driver app.
+ * OfflineService — Core Offline Sync & Local Cache Engine (React Native)
  *
- * Manages three concerns:
- * 1. OfflineQueue — Persists pending actions in AsyncStorage
- * 2. OfflineTaskCache — Caches driver tasks locally
- * 3. OfflineSyncEngine — Processes the queue when internet returns
+ * This file implements offline resiliency for the mobile driver app. It manages three key areas:
+ * 1. Offline Queue: When internet connection is lost, actions (e.g. accepting/delivering packages)
+ *    are serialized as JSON and stored in AsyncStorage (persistent local storage).
+ * 2. Offline Task Cache: Saves copy of task documents locally, allowing the driver to query
+ *    details and view their routes even without internet.
+ * 3. Offline Sync Engine: Processes queue transactions in sequence once connection returns.
+ * 
+ * Data reconciliation uses 'Optimistic Updates' - updating local state immediately so that
+ * the driver experiences a fast and seamless interface, while syncing data behind the scenes.
  */
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { OfflineQueueItem, OfflineActionType, Task, TaskStatus } from '../types';
 
-// ─── AsyncStorage Keys ───────────────────────────────────────────
+// AsyncStorage Keys — standard identifier prefix keys
 const QUEUE_KEY = '@pickpack_offline_queue';
 const TASK_CACHE_KEY = '@pickpack_task_cache';
 const LAST_SYNC_KEY = '@pickpack_last_sync';
+
 
 // ═══════════════════════════════════════════════════════════════════
 // 1. OFFLINE QUEUE — manages pending actions
@@ -156,7 +162,17 @@ export interface SyncReport {
   errors: Array<{ id: string; action: string; error: string }>;
 }
 
-/** Process the entire offline queue, executing each action against Firestore */
+/**
+ * Process the entire offline queue, executing each action sequentially against Firestore:
+ * 1. Checks if the queue has pending actions; if empty, returns immediately.
+ * 2. Iterates over queue items sequentially:
+ *    - Re-fetches current queue state to handle dynamic changes or remapped IDs.
+ *    - Skips actions that have exceeded their maximum retry limits.
+ *    - Attempts execution via `executeSyncAction`.
+ *    - On success: removes the item from the AsyncStorage queue.
+ *    - On failure: increments the item's retry counter and logs the error.
+ * 3. Updates the last sync timestamp in local storage if at least one item was synced.
+ */
 export async function processQueue(): Promise<SyncReport> {
   const queue = await getQueue();
   const report: SyncReport = {
@@ -171,12 +187,11 @@ export async function processQueue(): Promise<SyncReport> {
   console.log(`🔄 Processing offline queue: ${queue.length} items`);
 
   for (const item of queue) {
-    // Refresh the item from the latest queue in case a previous action (like start_trip)
-    // remapped the temp IDs to real IDs.
+    // Refresh queue reference: subsequent sync runs might modify or delete elements
     const currentQueue = await getQueue();
     const latestItem = currentQueue.find(q => q.id === item.id) || item;
 
-    // Skip items that exceeded max retries
+    // Fail-safe limit: Avoid blocking the queue infinitely with a corrupted command
     if (latestItem.retryCount >= latestItem.maxRetries) {
       report.failed++;
       report.errors.push({
@@ -188,12 +203,16 @@ export async function processQueue(): Promise<SyncReport> {
     }
 
     try {
+      // Execute the Firestore query corresponding to the action type
       await executeSyncAction(latestItem);
+      
+      // Remove item from AsyncStorage queue on success
       await removeFromQueue(latestItem.id);
       report.synced++;
       console.log(`✅ Synced: ${latestItem.action} for task ${latestItem.taskId}`);
     } catch (e: any) {
       const errorMsg = e?.message || String(e);
+      // Increment failure retryCount locally so it doesn't loop infinitely
       await markQueueItemFailed(latestItem.id, errorMsg);
       report.failed++;
       report.errors.push({
@@ -205,6 +224,7 @@ export async function processQueue(): Promise<SyncReport> {
     }
   }
 
+  // Update synchronization watermark timestamp
   if (report.synced > 0) {
     await setLastSyncTime(Date.now());
   }

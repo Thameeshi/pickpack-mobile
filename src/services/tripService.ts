@@ -1,3 +1,13 @@
+/**
+ * TripService — Driver Shift & Session Tracker
+ * 
+ * Manages active driver trips, duty status, and coordinates tracking:
+ * 1. Shifts: Start/end trips requiring initial/final odometer readings.
+ * 2. Supervisor Alerts: Queries and alerts all supervisors automatically when a driver starts a trip.
+ * 3. Offline Safety: Performs client-side validation to prevent duplicate trip creation during intermittent connection drops.
+ * 4. Path Logging: Appends GPS breadcrumbs (tracked latitude/longitude positions) to the active trip session for web map visualization.
+ */
+
 import {
   collection, addDoc, getDoc, getDocs, updateDoc, doc, query, where, onSnapshot,
 } from 'firebase/firestore';
@@ -26,6 +36,15 @@ async function notifyAllSupervisorsOfTripStart(tripId: string, driverName: strin
 }
 
 // ─── Start a new trip session ─────────────────────────────────────
+/**
+ * Establishes a new trip session for a driver on duty:
+ * 1. Checks if an active trip already exists. Reuses the active trip ID to prevent
+ *    creating duplicate trip rows when offline retries sync multiple times.
+ * 2. Initializes the session schema with start odometer readings, start/end location names,
+ *    and empty arrays for tasks, fuel expenses, and path breadcrumbs.
+ * 3. Persists the session to Firestore, then runs a background best-effort push notification
+ *    to all registered supervisors.
+ */
 export async function startTrip(
   driverId: string,
   driverName: string,
@@ -34,14 +53,14 @@ export async function startTrip(
   endLocation?: string,
   middleLocations?: string[],
 ): Promise<string> {
-  // Check if there's already an active trip — return existing instead of throwing
-  // This prevents offline sync retries from creating duplicate trips
+  // Prevent duplicate trip records from active-checking
   const existing = await getActiveTrip(driverId);
   if (existing) {
     console.log(`Driver ${driverId} already has active trip ${existing.id}, reusing it`);
     return existing.id!;
   }
 
+  // Define new active trip configuration
   const tripData: Omit<TripSession, 'id'> = {
     driverId,
     driverName,
@@ -59,7 +78,7 @@ export async function startTrip(
   const docRef = await addDoc(collection(db, 'tripSessions'), tripData);
   const tripId = docRef.id;
 
-  // Notify supervisors that a trip has started (best-effort)
+  // Send push notification to all supervisors informing them that the driver has begun their shift
   try {
     await notifyAllSupervisorsOfTripStart(tripId, driverName);
   } catch (e) {

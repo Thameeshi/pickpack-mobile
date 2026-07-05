@@ -1,3 +1,12 @@
+/**
+ * SupervisorDashboardScreen — Mobile Supervisor Operations Desk
+ * 
+ * Provides supervisors with an on-the-go operations console:
+ * 1. Metrics Carousel: Aggregates active deliveries, vehicle status counts, and pending approval metrics.
+ * 2. Real-Time Activity Feed: Displays scrollable list of active driver trips, tasks, and notifications.
+ * 3. Quick Action Portals: Direct shortcuts to assign tasks, approve fuel/repair expenses, review chat channels, and track drivers on maps.
+ */
+
 import React, { useState, useCallback, useRef, useEffect } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,

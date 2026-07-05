@@ -1,3 +1,13 @@
+/**
+ * DriverDashboardScreen — Main Driver Interface
+ * 
+ * Provides drivers with shift management and task processing tools:
+ * 1. Trip Session Controls: Controls starting a trip (with odometer reading) and ending it.
+ * 2. Real-Time Tasks: Lists assigned deliveries, filtering by statuses like pending, assigned, in progress, etc.
+ * 3. Offline Capabilities: Includes offline banners and sync controls that interface with the offline service.
+ * 4. Metrics & Details: Displays active stats, GPS locator address resolution, and quick-links to profile, fuel log, and repairs.
+ */
+
 import React, { useEffect, useCallback, useRef, useState } from 'react';
 import {
   View, Text, StyleSheet, FlatList, TouchableOpacity,

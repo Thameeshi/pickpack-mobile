@@ -1,3 +1,14 @@
+/**
+ * TaskService — Task Operations & Verification Logic
+ * 
+ * Provides functions for querying, modifying, and handling tasks in Firestore:
+ * 1. QR Code Generation: Generates unique QR verification codes (`PPCK-XXXX-TIME`) for secure parcel scanning.
+ * 2. Automated Invoicing: Compiles trip invoice calculations based on vehicle count, base fees, and priority weight.
+ * 3. Driver Actions: Handles state changes (`acceptTask`, `rejectTask`, `arriveAtPickup`, `startProgress`, `completeTask`).
+ * 4. Offline Integration: Wraps operations in offline-ready functions (e.g. `offlineAcceptTask`) which update the local cache
+ *    and queue transactions when disconnected.
+ */
+
 import {
   collection, addDoc, getDoc, getDocs, updateDoc, setDoc, deleteDoc,
   doc, query, where,
@@ -13,15 +24,26 @@ const DEFAULT_BASE_FEE = 1000;
 const DEFAULT_TAX_RATE = 0;
 
 // ─── Generate unique QR code for a task ────────────────────────────
+/**
+ * Uniquely hashes a task ID and timestamp to create a driver-scannable code.
+ * Structure: PPCK - [8-char slice of Firestore ID] - [Base36 timestamp]
+ */
 function generateQRCode(taskId: string): string {
   const short = taskId.slice(0, 8).toUpperCase();
   const ts = Date.now().toString(36).toUpperCase();
   return `PPCK-${short}-${ts}`;
 }
 
+/**
+ * Calculates delivery costs dynamically based on task attributes:
+ * - Priority scale: HIGH (1.5x), MEDIUM (1.2x), LOW/none (1.0x).
+ * - Per-item surcharge: Additional 100 currency units per parcel.
+ * Returns a complete draft invoice object linked to the task, trip, and driver.
+ */
 function buildTaskInvoice(task: Task, driverId: string, driverName: string, supervisorId: string, supervisorName?: string): Omit<InvoiceRecord, 'id'> {
   const priorityMultiplier = task.priority === 'HIGH' ? 1.5 : task.priority === 'MEDIUM' ? 1.2 : 1;
   const quantity = 1;
+  // Cost = (Base Fee * Priority Multiplier) + (Item Count * 100 Surcharge)
   const unitPrice = Math.round(DEFAULT_BASE_FEE * priorityMultiplier + (task.itemCount || 0) * 100);
   const amount = quantity * unitPrice;
   const subtotal = amount;
@@ -51,7 +73,7 @@ function buildTaskInvoice(task: Task, driverId: string, driverName: string, supe
     taxAmount,
     total,
     status: 'draft',
-    dueAt: Date.now() + (7 * 24 * 60 * 60 * 1000),
+    dueAt: Date.now() + (7 * 24 * 60 * 60 * 1000), // Due in 7 days
     generatedBy: supervisorId,
     generatedByRole: 'supervisor',
     createdAt: Date.now(),
@@ -59,24 +81,41 @@ function buildTaskInvoice(task: Task, driverId: string, driverName: string, supe
   };
 }
 
+/**
+ * Upserts a draft invoice document for a task to Firestore:
+ * - If an invoice already exists for the task ID, updates it with recalculated totals.
+ * - Otherwise, writes a new document using the task ID as the invoice ID.
+ * - Links the generated invoice reference back to the task document.
+ */
 async function createInvoiceForTask(task: Task, driverId: string, driverName: string, supervisorId: string, supervisorName?: string): Promise<string | null> {
   if (!task.id) return null;
 
   const invoiceRef = doc(db, 'invoices', task.id);
   const invoice = buildTaskInvoice(task, driverId, driverName, supervisorId, supervisorName);
   const invoiceSnap = await getDoc(invoiceRef);
+  
   if (invoiceSnap.exists()) {
+    // Modify existing invoice sheet
     await updateDoc(invoiceRef, { ...invoice, updatedAt: Date.now() });
     await updateDoc(doc(db, 'tasks', task.id), { invoiceId: invoiceRef.id, updatedAt: Date.now() });
     return invoiceRef.id;
   }
 
+  // Create new invoice record in the db
   await setDoc(invoiceRef, invoice);
   await updateDoc(doc(db, 'tasks', task.id), { invoiceId: invoiceRef.id, updatedAt: Date.now() });
   return invoiceRef.id;
 }
 
 // ─── Create a new task ─────────────────────────────────────────────
+/**
+ * Persists a new delivery task document into the Firestore database:
+ * 1. Checks if a driver is assigned; if yes, sets status to 'assigned', otherwise 'pending'.
+ * 2. Establishes a 30-minute response gate for drivers to accept or decline the assignment.
+ * 3. Writes task to firestore, receives a doc ID, then updates the document with a generated QR code.
+ * 4. Triggers automatic invoice drafting and links task to the driver's active trip if they are currently on shift.
+ * 5. Sends a push notification to notify the driver of their assignment.
+ */
 export async function createTask(payload: TaskCreatePayload): Promise<string> {
   const now = Date.now();
   const taskData: Omit<Task, 'id'> = {
@@ -92,12 +131,14 @@ export async function createTask(payload: TaskCreatePayload): Promise<string> {
     updatedAt: now,
   };
 
+  // Add initial document shell to get an ID
   const docRef = await addDoc(collection(db, 'tasks'), taskData);
 
   // Now set the QR code with the real doc ID
   const qrCode = generateQRCode(docRef.id);
   await updateDoc(doc(db, 'tasks', docRef.id), { qrCode });
 
+  // Generate the invoice drafting pipeline
   if (payload.assignedDriverId) {
     try {
       const taskWithId: Task = { ...taskData, id: docRef.id } as Task;
